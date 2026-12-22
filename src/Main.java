@@ -411,6 +411,9 @@ public class Main extends Activity {
               + " / "
               + audio.tracks.size());
       heart.setImageResource(t.fav ? R.drawable.liked : R.drawable.heart);
+      heart.setSelected(t.fav);
+      shuffle.setSelected(audio.shuffle);
+      repeat.setSelected(audio.repeat > 0);
       heart.setColorFilter(t.fav ? 0xffff95b9 : -1);
       play.setImageResource(audio.playing ? R.drawable.pause : R.drawable.play);
       play.setContentDescription(audio.playing ? s("Pause", "مکث") : s("Play", "پخش"));
@@ -421,6 +424,7 @@ public class Main extends Activity {
       end.setText(clock(audio.duration));
       if (t != shown) {
         shown = t;
+        revision++;
         worker.execute(
             () -> {
               Bitmap b = art(t);
@@ -532,6 +536,22 @@ public class Main extends Activity {
       if (change || old != H) render();
     }
 
+    float touchX, touchY;
+    long pressedAt;
+    boolean pressed;
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+      touchX = event.getX();
+      touchY = event.getY();
+      pressedAt = SystemClock.uptimeMillis();
+      pressed =
+          event.getActionMasked() != MotionEvent.ACTION_UP
+              && event.getActionMasked() != MotionEvent.ACTION_CANCEL;
+      invalidate();
+      return super.dispatchTouchEvent(event);
+    }
+
     protected void onDraw(Canvas c) {
       if (lenses == null) return;
       c.save();
@@ -547,8 +567,26 @@ public class Main extends Activity {
         c.drawRect(0, H, 390 + 2 * offset, h, p);
         p.setShader(null);
       }
+      float glow = pressed ? 1 : Math.max(0, 1 - (SystemClock.uptimeMillis() - pressedAt) / 420f);
+      Shader sheen = null;
+      if (glow > 0) {
+        float tx = (touchX - getWidth() / 2f) / unit + 195 + offset, ty = (touchY - top) / unit;
+        sheen =
+            new RadialGradient(
+                tx,
+                ty,
+                115,
+                Color.argb((int) (85 * glow), 210, 248, 255),
+                0x00d2f8ff,
+                Shader.TileMode.CLAMP);
+        if (!pressed) postInvalidateOnAnimation();
+      }
       for (float[] lens : lenses) {
         float x = lens[0], y = lens[1], w = lens[2], h = lens[3], r = lens[4];
+        if (sheen != null) {
+          p.setShader(sheen);
+          c.drawRoundRect(x - w, y - h, x + w, y + h, r, r, p);
+        }
         p.setShader(
             new LinearGradient(
                 x - w,
