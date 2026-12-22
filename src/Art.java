@@ -88,9 +88,9 @@ final class Art {
   }
 
   // A small diffusion texture. Offset sampling at the rim creates refraction.
-  static Bitmap backdrop(Bitmap cover, int w, int h, float[][] lenses) {
+  static int[] background(Bitmap cover, int w, int h) {
     Bitmap tiny = Bitmap.createScaledBitmap(cover, 10, 10, true);
-    int[] src = new int[w * h], dst = new int[w * h], palette = new int[100];
+    int[] src = new int[w * h], palette = new int[100];
     tiny.getPixels(palette, 0, 10, 0, 0, 10, 10);
     for (int y = 0; y < h; y++)
       for (int x = 0; x < w; x++) {
@@ -110,9 +110,49 @@ final class Art {
                 color,
                 0xff3ce8ed,
                 .36 * Math.exp(-12 * ((u - .05) * (u - .05) + (v - .79) * (v - .79))));
-        src[y * w + x] = color;
+        double ribbon = Math.abs(v - .78 + .115 * Math.sin(u * 4 + v * 5));
+        double band = Math.abs(v - .23 - .18 * Math.cos(4 * u + v));
+        color = mix(color, 0xff85fafa, .24 * Math.exp(-ribbon * 37));
+        src[y * w + x] = mix(color, 0xffdda2fc, .28 * Math.exp(-band * 31));
       }
-    System.arraycopy(src, 0, dst, 0, src.length);
+    return src;
+  }
+
+  // Moving average in two passes so the blur radius does not affect rendering cost.
+  static void blur(int[] in, int[] out, int width, int height, int radius) {
+    int n = radius * 2 + 1;
+    for (int y = 0; y < height; y++) {
+      int r = 0, g = 0, b = 0, base = y * width;
+      for (int x = -radius; x < width; x++) {
+        int add = in[base + Math.min(width - 1, x + radius)];
+        if (x == -radius) {
+          r = Color.red(add) * radius;
+          g = Color.green(add) * radius;
+          b = Color.blue(add) * radius;
+        }
+        r += Color.red(add);
+        g += Color.green(add);
+        b += Color.blue(add);
+        if (x < 0) continue;
+        out[x * height + y] = Color.rgb(r / n, g / n, b / n);
+        int drop = in[base + Math.max(0, x - radius)];
+        r -= Color.red(drop);
+        g -= Color.green(drop);
+        b -= Color.blue(drop);
+      }
+    }
+  }
+
+  static Bitmap glass(int[] src, int w, int h, float[][] lenses, int[] settings) {
+    double clear = settings[0] / 100., dark = settings[2] / 100., liquid = settings[3] / 100.;
+    int[] dst = src.clone(), soft = src;
+    int radius = settings[1] * 52 / 100;
+    if (radius > 0) {
+      int[] temp = new int[src.length];
+      soft = new int[src.length];
+      blur(src, temp, w, h, radius);
+      blur(temp, soft, h, w, radius);
+    }
     for (float[] l : lenses) {
       float cx = l[0], cy = l[1], rx = l[2], ry = l[3], r = l[4];
       for (int y = Math.max(0, (int) (cy - ry)); y < Math.min(h, cy + ry); y++)
@@ -122,10 +162,15 @@ final class Art {
           double ny = Math.copySign(Math.max(0, Math.abs(dy) - ry + r), dy);
           double d = Math.sqrt(nx * nx + ny * ny);
           if (d > r) continue;
-          double edge = Math.pow(d / r, 4), bend = edge * 1.35;
+          double q = d / r, edge = q * q * q * q;
+          double bend = liquid * (1.9 * edge + .25 * q);
+          double shine = Math.max(0, (-.62 * nx - .78 * ny) / r);
+          double rim = Math.max(0, (q - .89) * 9);
           int sx = Math.max(0, Math.min(w - 1, (int) (x - nx * bend)));
           int sy = Math.max(0, Math.min(h - 1, (int) (y - ny * bend)));
-          dst[y * w + x] = mix(src[sy * w + sx], -1, .055 + edge * (.16 - .11 * ny / r));
+          int base = mix(soft[sy * w + sx], 0xff040617, dark * .85);
+          base = mix(base, 0xffc9d4f7, (1 - clear) * .48 * (1 - dark * .75));
+          dst[y * w + x] = mix(base, -1, liquid * (.13 * edge + .56 * shine * shine + .21 * rim));
         }
     }
     return Bitmap.createBitmap(dst, w, h, Bitmap.Config.ARGB_8888);

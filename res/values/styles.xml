@@ -1,0 +1,1 @@
+<resources><style name="GlassMotion"><item name="android:windowEnterAnimation">@anim/appear</item><item name="android:windowExitAnimation">@anim/disappear</item></style></resources>

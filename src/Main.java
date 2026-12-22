@@ -45,6 +45,8 @@ public class Main extends Activity {
     getWindow().setNavigationBarColor(0);
     getWindow().getDecorView().setSystemUiVisibility(1792);
     setVolumeControlStream(AudioManager.STREAM_MUSIC);
+    for (int i = 0; i < 4; i++)
+      glass[i] = getSharedPreferences("glass", 0).getInt("g" + i, defaults[i]);
     deck = new Deck();
     setContentView(deck);
     bindService(new Intent(this, Audio.class), connection, BIND_AUTO_CREATE);
@@ -58,6 +60,7 @@ public class Main extends Activity {
 
   public void onStop() {
     visible = false;
+    pulse.active = false;
     deck.removeCallbacks(tick);
     super.onStop();
   }
@@ -65,6 +68,7 @@ public class Main extends Activity {
   public void onDestroy() {
     if (audio != null) audio.update = null;
     unbindService(connection);
+    pulse.close();
     worker.shutdown();
     super.onDestroy();
   }
@@ -74,9 +78,146 @@ public class Main extends Activity {
         public void run() {
           if (!visible) return;
           if (audio != null && !deck.scrub) deck.time(audio.position());
-          deck.postDelayed(this, audio != null && audio.playing ? 100 : 500);
+          deck.postDelayed(this, audio != null && audio.playing ? 55 : 500);
         }
       };
+
+  final int[] defaults = {76, 42, 18, 83};
+  int[] glass = defaults.clone();
+  final Pulse pulse = new Pulse();
+
+  void settings() {
+    Dialog dialog =
+        new Dialog(this) {
+          boolean leaving;
+
+          public void dismiss() {
+            if (leaving) return;
+            if (!isShowing() || isFinishing() || isDestroyed()) {
+              super.dismiss();
+              return;
+            }
+            leaving = true;
+            View panel = findViewById(android.R.id.content);
+            panel.animate().cancel();
+            panel
+                .animate()
+                .scaleX(.82f)
+                .scaleY(.66f)
+                .alpha(0)
+                .translationY(-dp(32))
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
+                .setDuration(215)
+                .withEndAction(() -> super.dismiss())
+                .start();
+          }
+        };
+    dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+    Window window = dialog.getWindow();
+    window.setWindowAnimations(0);
+    window.setBackgroundDrawable(new ColorDrawable(0));
+    window.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+    window.setDimAmount(.10f);
+    LinearLayout box = new LinearLayout(this);
+    box.setOrientation(LinearLayout.VERTICAL);
+    box.setLayoutDirection(fa ? View.LAYOUT_DIRECTION_RTL : View.LAYOUT_DIRECTION_LTR);
+    box.setPadding(dp(20), dp(15), dp(20), dp(10));
+    GradientDrawable bg =
+        new GradientDrawable(
+            GradientDrawable.Orientation.TL_BR, new int[] {0xf338395a, 0xf00c162e});
+    bg.setCornerRadius(dp(30));
+    bg.setStroke(dp(1), 0x99ecffff);
+    box.setBackground(bg);
+    TextView title = new TextView(this);
+    title.setText(s("Liquid Glass", "تنظیمات شیشه"));
+    title.setTextSize(21);
+    title.setTypeface(Typeface.DEFAULT_BOLD);
+    title.setTextColor(-1);
+    box.addView(title, -1, dp(39));
+    String[] labels = {
+      s("Transparency", "شفافیت"),
+      s("Blur", "محو شدن پس‌زمینه"),
+      s("Darkness", "تیرگی"),
+      s("Refraction", "شدت شکست نور")
+    };
+    SeekBar[] sliders = new SeekBar[4];
+    for (int i = 0; i < 4; i++) {
+      int k = i;
+      LinearLayout row = new LinearLayout(this);
+      TextView name = new TextView(this), value = new TextView(this);
+      name.setText(labels[i]);
+      name.setTextSize(15);
+      name.setTextColor(-1);
+      value.setTextColor(0xffa4fff7);
+      value.setTextSize(14);
+      value.setText(glass[i] + "%");
+      row.addView(name, new LinearLayout.LayoutParams(0, -2, 1));
+      row.addView(value);
+      box.addView(row, -1, dp(24));
+      SeekBar bar = sliders[i] = new SeekBar(this);
+      bar.setContentDescription(labels[i]);
+      bar.setMax(100);
+      bar.setProgress(glass[i]);
+      android.content.res.ColorStateList tint =
+          android.content.res.ColorStateList.valueOf(0xff9aedf4);
+      bar.setProgressTintList(tint);
+      bar.setThumbTintList(tint);
+      bar.setOnSeekBarChangeListener(
+          new SeekBar.OnSeekBarChangeListener() {
+            public void onStartTrackingTouch(SeekBar b) {}
+
+            public void onStopTrackingTouch(SeekBar b) {}
+
+            public void onProgressChanged(SeekBar b, int v, boolean user) {
+              glass[k] = v;
+              value.setText(v + "%");
+              getSharedPreferences("glass", 0).edit().putInt("g" + k, v).apply();
+              deck.render();
+            }
+          });
+      box.addView(bar, -1, dp(40));
+    }
+    LinearLayout actions = new LinearLayout(this);
+    for (int i = 0; i < 2; i++) {
+      Button b = new Button(this, null, android.R.attr.borderlessButtonStyle);
+      b.setText(i == 0 ? s("Reset", "بازنشانی") : s("Done", "تأیید"));
+      b.setTextColor(i == 0 ? 0xffd5daf8 : 0xff9ffff3);
+      if (i == 0)
+        b.setOnClickListener(
+            v -> {
+              for (int j = 0; j < 4; j++) sliders[j].setProgress(defaults[j]);
+            });
+      else b.setOnClickListener(v -> dialog.dismiss());
+      actions.addView(b, new LinearLayout.LayoutParams(0, dp(48), 1));
+    }
+    box.addView(actions);
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(box);
+    dialog.setContentView(scroll);
+    dialog.setCanceledOnTouchOutside(true);
+    window.setLayout(
+        Math.min(dp(370), deck.getWidth() - dp(26)), WindowManager.LayoutParams.WRAP_CONTENT);
+    WindowManager.LayoutParams params = window.getAttributes();
+    params.y = dp(12);
+    window.setAttributes(params);
+    dialog.show();
+    View panel = dialog.findViewById(android.R.id.content);
+    panel.setPivotX(dp(35));
+    panel.setPivotY(dp(24));
+    panel.setScaleX(.55f);
+    panel.setScaleY(.38f);
+    panel.setTranslationY(-dp(22));
+    panel.setAlpha(.1f);
+    panel
+        .animate()
+        .translationY(0)
+        .alpha(1)
+        .scaleX(1)
+        .scaleY(1)
+        .setDuration(465)
+        .setInterpolator(new android.view.animation.OvershootInterpolator(.85f))
+        .start();
+  }
 
   void add() {
     startActivityForResult(
@@ -197,6 +338,7 @@ public class Main extends Activity {
             .create();
     if (names.length == 0)
       d.setMessage(s("Tap the heart to save a track.", "برای ذخیرهٔ آهنگ، قلب را لمس کن."));
+    d.getWindow().setWindowAnimations(R.style.GlassMotion);
     d.show();
     GradientDrawable bg =
         new GradientDrawable(
@@ -238,6 +380,9 @@ public class Main extends Activity {
     float unit, H, top, bottom, side, mid, track, offset;
     boolean wide;
     float[][] lenses;
+    Shader[] borders = new Shader[6];
+    Shader playGradient, edgeTexture;
+    final RectF field = new RectF();
     Bitmap wall, cover;
     Paint p = new Paint(3);
     Audio.Track shown;
@@ -263,7 +408,7 @@ public class Main extends Activity {
           });
       header = label(12, true);
       header.setLetterSpacing(fa ? 0 : .19f);
-      button(R.drawable.queue, s("Queue", "صف پخش"), v -> queue(false));
+      button(R.drawable.settings, s("Glass settings", "تنظیمات شیشه"), v -> settings());
       button(R.drawable.plus, s("Add music", "افزودن آهنگ"), v -> add());
       art = new ImageView(Main.this);
       art.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -376,11 +521,20 @@ public class Main extends Activity {
           b -> {
             if (audio == null) return;
             b.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            b.animate().cancel();
             b.animate()
+                .setInterpolator(new android.view.animation.AccelerateInterpolator())
                 .scaleX(.82f)
                 .scaleY(.82f)
                 .setDuration(75)
-                .withEndAction(() -> b.animate().scaleX(1).scaleY(1).setDuration(180).start())
+                .withEndAction(
+                    () ->
+                        b.animate()
+                            .scaleX(1)
+                            .scaleY(1)
+                            .setDuration(340)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(2.5f))
+                            .start())
                 .start();
             listener.onClick(b);
           });
@@ -395,6 +549,8 @@ public class Main extends Activity {
     }
 
     void time(int ms) {
+      pulse.active = audio.playing;
+      pulse.position = ms;
       String str = clock(ms);
       if (!str.contentEquals(start.getText())) start.setText(str);
       seek.setProgress((int) (10000.0 * ms / Math.max(1, audio.duration)));
@@ -415,6 +571,11 @@ public class Main extends Activity {
       shuffle.setSelected(audio.shuffle);
       repeat.setSelected(audio.repeat > 0);
       heart.setColorFilter(t.fav ? 0xffff95b9 : -1);
+      if (previousPlaying != audio.playing) {
+        previousPlaying = audio.playing;
+        play.setRotation(audio.playing ? -32 : 32);
+        android.animation.ObjectAnimator.ofFloat(play, "rotation", 0f).setDuration(310).start();
+      }
       play.setImageResource(audio.playing ? R.drawable.pause : R.drawable.play);
       play.setContentDescription(audio.playing ? s("Pause", "مکث") : s("Play", "پخش"));
       play.setColorFilter(0xff171832);
@@ -424,6 +585,7 @@ public class Main extends Activity {
       end.setText(clock(audio.duration));
       if (t != shown) {
         shown = t;
+        pulse.load(getApplicationContext(), t.url);
         revision++;
         worker.execute(
             () -> {
@@ -444,19 +606,45 @@ public class Main extends Activity {
       invalidate();
     }
 
+    float envelope, phase, marker = 15;
+    long lastFrame;
+    boolean previousPlaying;
+    Bitmap source;
+    int[] pixels;
+    int sourceWidth;
+    boolean rendering, again;
+
     void render() {
+      if (rendering) {
+        again = true;
+        return;
+      }
       if (cover == null || lenses == null || isDestroyed()) return;
       int id = ++revision;
+      rendering = true;
+      int[] style = glass.clone();
       Bitmap b = cover;
       float[][] shapes = lenses;
       int h = (int) Math.ceil(H), width = wide ? 720 : 390;
       worker.execute(
           () -> {
-            Bitmap result = Art.backdrop(b, width, h, shapes);
+            if (source != b || sourceWidth != width || pixels.length != width * h) {
+              pixels = Art.background(b, width, h);
+              source = b;
+              sourceWidth = width;
+            }
+            Bitmap result = Art.glass(pixels, width, h, shapes, style);
             post(
                 () -> {
+                  rendering = false;
+                  if (again) {
+                    again = false;
+                    postOnAnimation(this::render);
+                  }
                   if (id == revision) {
                     wall = result;
+                    edgeTexture =
+                        new BitmapShader(result, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
                     invalidate();
                   }
                 });
@@ -516,6 +704,23 @@ public class Main extends Activity {
         for (float[] lens : lenses) lens[0] += 330;
         lenses[2][0] = 173;
       }
+      if (change || old != H || playGradient == null) {
+        for (int i = 0; i < lenses.length; i++) {
+          float[] shape = lenses[i];
+          borders[i] =
+              new LinearGradient(
+                  shape[0] - shape[2],
+                  shape[1] - shape[3],
+                  shape[0] + shape[2],
+                  shape[1] + shape[3],
+                  new int[] {0xeaffffff, 0x33ffffff, 0x1affffff, 0xb0ffffff},
+                  null,
+                  Shader.TileMode.CLAMP);
+        }
+        playGradient =
+            new LinearGradient(172, H - 181, 222, H - 105, -1, 0xffc2eaff, Shader.TileMode.CLAMP);
+        field.set(0, 0, 390 + 2 * offset, H);
+      }
       place(header, 195, 39, 230, 42);
       icon(0, 46, 39, 22);
       icon(1, 344, 39, 24);
@@ -524,8 +729,8 @@ public class Main extends Activity {
       place(artist, 165, H - 286, 266, 30);
       icon(2, 338, H - 306, 23);
       place(seek, 195, track, 326, 44);
-      place(start, 54, track + 25, 66, 21);
-      place(end, 336, track + 25, 66, 21);
+      place(start, 54, track + 29, 66, 21);
+      place(end, 336, track + 29, 66, 21);
       icon(3, 53, cy, 20);
       icon(4, 111, cy, 30);
       icon(5, 195, cy, 33);
@@ -558,8 +763,8 @@ public class Main extends Activity {
       c.translate(getWidth() / 2f - (195 + offset) * unit, top);
       c.scale(unit, unit);
       if (wall != null) {
-        c.drawBitmap(wall, null, new RectF(0, 0, 390 + 2 * offset, H), p);
-        p.setShader(new BitmapShader(wall, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP));
+        c.drawBitmap(wall, null, field, p);
+        p.setShader(edgeTexture);
         float a = getWidth() / unit, h = getHeight() / unit;
         c.drawRect(-a, -h, 0, h, p);
         c.drawRect(390 + 2 * offset, -h, a, h, p);
@@ -575,27 +780,20 @@ public class Main extends Activity {
             new RadialGradient(
                 tx,
                 ty,
-                115,
-                Color.argb((int) (85 * glow), 210, 248, 255),
+                95 + 70 * (1 - glow),
+                Color.argb((int) ((40 + glass[3] * .68f) * glow), 210, 248, 255),
                 0x00d2f8ff,
                 Shader.TileMode.CLAMP);
         if (!pressed) postInvalidateOnAnimation();
       }
+      int border = 0;
       for (float[] lens : lenses) {
         float x = lens[0], y = lens[1], w = lens[2], h = lens[3], r = lens[4];
         if (sheen != null) {
           p.setShader(sheen);
           c.drawRoundRect(x - w, y - h, x + w, y + h, r, r, p);
         }
-        p.setShader(
-            new LinearGradient(
-                x - w,
-                y - h,
-                x + w,
-                y + h,
-                new int[] {0xeaffffff, 0x33ffffff, 0x1affffff, 0xb0ffffff},
-                null,
-                Shader.TileMode.CLAMP));
+        p.setShader(borders[border++]);
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1.15f);
         c.drawRoundRect(x - w, y - h, x + w, y + h, r, r, p);
@@ -603,25 +801,50 @@ public class Main extends Activity {
         p.setShader(null);
       }
       c.translate(2 * offset, 0);
-      p.setShader(
-          new LinearGradient(172, H - 181, 222, H - 105, -1, 0xffc2eaff, Shader.TileMode.CLAMP));
+      p.setShader(playGradient);
       c.drawCircle(195, H - 144, 38, p);
       p.setShader(null);
       float progress = seek.getProgress() / 10000f;
+      float cursor = 33 + 324 * progress;
+      boolean running = audio != null && audio.playing && visible && !scrub;
+      int ms = audio == null ? 0 : (int) (audio.duration * progress);
+      long now = SystemClock.uptimeMillis();
+      float dt = Math.min(.06f, (now - lastFrame) / 1000f);
+      lastFrame = now;
+      float target = running ? pulse.level(ms) : 0;
+      envelope += (target - envelope) * (1 - (float) Math.exp(-dt * (target > envelope ? 24 : 7)));
+      if (running) phase += dt * (2.5f + 6 * envelope);
+      float near = 0;
       for (int i = 0; i < 82; i++) {
         float x = 33 + i * 4;
-        float h =
-            (float)
-                (2
-                    + 9
-                        * Math.abs(
-                            Math.sin(i * .27) * Math.cos(i * .085) + .35 * Math.sin(i * 12.7)));
-        p.setColor(i / 81f <= progress ? -1 : 0x68ffffff);
+        float pattern =
+            (float) Math.abs(Math.sin(i * .27) * Math.cos(i * .085) + .35 * Math.sin(i * 12.7));
+        float energy = running ? pulse.level(ms + (i % 11) * 50) : 0;
+        float h = 2 + Math.min(11, pattern * 6 + energy * 4 + envelope * 3);
+        if (running) h += 1.2f * (1 + (float) Math.sin(phase * 2 + i * .57));
+        if (Math.abs(x - cursor) < 11) near = Math.max(near, h);
+        if (Math.abs(x - cursor) < 4.5f) continue;
+        p.setColor(x < cursor ? -1 : 0x70d7f0ff);
         c.drawRoundRect(x - 1.2f, track - h, x + 1.2f, track + h, 2, 2, p);
       }
+      float desired =
+          Math.max(
+              near + 4,
+              13 + envelope * 6 + (running ? 1.4f * (1 + (float) Math.sin(phase * 2)) : 0));
+      marker = Math.max(near + 4, marker + (desired - marker) * (1 - (float) Math.exp(-dt * 14)));
+      float m = Math.min(23, marker + (scrub ? 4 : 0)), radius = scrub ? 3.5f : 2.5f;
+      p.setColor(0x44020a21);
+      c.drawRoundRect(
+          cursor - radius - 2, track - m - 1, cursor + radius + 2, track + m + 1, 5, 5, p);
+      p.setColor(0x5092ffff);
+      c.drawRoundRect(cursor - radius - 1, track - m, cursor + radius + 1, track + m, 4, 4, p);
       p.setColor(-1);
-      float x = 33 + 324 * progress;
-      c.drawRoundRect(x - 2, track - 15, x + 2, track + 15, 2, 2, p);
+      c.drawRoundRect(cursor - radius, track - m, cursor + radius, track + m, radius, radius, p);
+      p.setColor(0xffa4fff7);
+      c.drawCircle(cursor, track - m + 2, radius + 1, p);
+      p.setColor(-1);
+      if (running || envelope > .01f || Math.abs(marker - desired) > .15f)
+        postInvalidateOnAnimation();
       c.restore();
     }
   }
